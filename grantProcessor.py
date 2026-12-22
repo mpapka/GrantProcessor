@@ -168,7 +168,7 @@ def extractInvestigators(ws, startRow, endRow, quarter):
             # Check if this is a subtotal row (has values in G but no name)
             gVal = ws.cell(row=rowNum, column=7).value
             if gVal is not None and currentName is not None:
-                # This is a subtotal row - we already accumulated from
+                # This is a subtotal row; we already accumulated from
                 # individual grant lines, so skip to avoid double-counting
                 pass
 
@@ -278,20 +278,35 @@ def writeCombinedOutput(allResults, outputPath, rates, quarterData=None):
     """Write all departments into a single sheet with a Department column.
 
     Args:
-        allResults: List of (deptAbbr, investigatorDict) tuples
+        allResults: List of (deptAbbr, investigatorDict) tuples, or
+                    list of (fiscalYear, deptAbbr, investigatorDict) tuples
+                    when multi-file mode is active.
         outputPath: Path to the output file
         rates: dict with keys 'indirect', 'campus', 'ovcr', 'coe', 'dept'
-        quarterData: Optional dict mapping (dept, name) to {Q1: val, ...}
+        quarterData: Optional dict mapping (dept, name) or (fy, dept, name) to {Q1: val, ...}
     """
     hasQuarters = quarterData is not None and len(quarterData) > 0
 
-    # Flatten all investigators with their department
+    # Detect multi-file mode by tuple length
+    multiFile = len(allResults) > 0 and len(allResults[0]) == 3 and isinstance(allResults[0][0], str) and not isinstance(allResults[0][1], dict)
+
+    # Flatten all investigators with their department (and optional FY)
     rows = []
-    for deptAbbr, investigators in allResults:
+    for entry in allResults:
+        if multiFile:
+            fy, deptAbbr, investigators = entry
+        else:
+            deptAbbr, investigators = entry
+            fy = None
         for name, funds in investigators.items():
             row = {"department": deptAbbr, "name": name, "funds": funds}
+            if fy is not None:
+                row["fiscalYear"] = fy
             if hasQuarters:
-                qd = quarterData.get((deptAbbr, name), {})
+                if multiFile:
+                    qd = quarterData.get((fy, deptAbbr, name), {})
+                else:
+                    qd = quarterData.get((deptAbbr, name), {})
                 row["q1"] = qd.get("Q1", 0.0)
                 row["q2"] = qd.get("Q2", 0.0)
                 row["q3"] = qd.get("Q3", 0.0)
@@ -305,9 +320,15 @@ def writeCombinedOutput(allResults, outputPath, rates, quarterData=None):
     ws = wb.active
     ws.title = "Combined"
 
+    # Column offset: 1 extra column when FiscalYear is present
+    co = 1 if multiFile else 0
+
     indirectPct = int(rates["indirect"] * 100)
-    headers = ["Department", "Name", "Funds", "Percentage",
-               f"Indirect ({indirectPct}%)", "Campus", "OVCR", "COE", "Dept"]
+    headers = []
+    if multiFile:
+        headers.append("FiscalYear")
+    headers += ["Department", "Name", "Funds", "Percentage",
+                f"Indirect ({indirectPct}%)", "Campus", "OVCR", "COE", "Dept"]
     if hasQuarters:
         headers += ["Q1 Funds", "Q2 Funds", "Q3 Funds", "Q4 Funds"]
 
@@ -329,17 +350,21 @@ def writeCombinedOutput(allResults, outputPath, rates, quarterData=None):
         colorHex = DEPT_COLORS.get(dept, "000000")
         rowFont = Font(color=Color(rgb="FF" + colorHex))
 
-        cell = ws.cell(row=rowIdx, column=1, value=dept)
+        if multiFile:
+            cell = ws.cell(row=rowIdx, column=1, value=r["fiscalYear"])
+            cell.font = rowFont
+
+        cell = ws.cell(row=rowIdx, column=1 + co, value=dept)
         cell.font = rowFont
-        cell = ws.cell(row=rowIdx, column=2, value=r["name"])
+        cell = ws.cell(row=rowIdx, column=2 + co, value=r["name"])
         cell.font = rowFont
 
-        cell = ws.cell(row=rowIdx, column=3, value=funds)
+        cell = ws.cell(row=rowIdx, column=3 + co, value=funds)
         cell.number_format = currencyFmt
         cell.font = rowFont
 
         pct = funds / grandTotal if grandTotal != 0 else 0
-        cell = ws.cell(row=rowIdx, column=4, value=pct)
+        cell = ws.cell(row=rowIdx, column=4 + co, value=pct)
         cell.number_format = pctFmt
         cell.font = rowFont
 
@@ -347,33 +372,33 @@ def writeCombinedOutput(allResults, outputPath, rates, quarterData=None):
                                         indirect * rates["campus"],
                                         indirect * rates["ovcr"],
                                         indirect * rates["coe"],
-                                        indirect * rates["dept"]], 5):
+                                        indirect * rates["dept"]], 5 + co):
             cell = ws.cell(row=rowIdx, column=colIdx, value=val)
             cell.number_format = currencyFmt
             cell.font = rowFont
 
         if hasQuarters:
-            for colIdx, q in enumerate(["q1", "q2", "q3", "q4"], 10):
+            for colIdx, q in enumerate(["q1", "q2", "q3", "q4"], 10 + co):
                 cell = ws.cell(row=rowIdx, column=colIdx, value=r[q])
                 cell.number_format = currencyFmt
                 cell.font = rowFont
 
     # Total row
     totalRow = len(rows) + 2
-    ws.cell(row=totalRow, column=1, value="Total").font = bold
+    ws.cell(row=totalRow, column=1 + co, value="Total").font = bold
     totalIndirect = grandTotal * rates["indirect"]
-    for colIdx, val in [(3, grandTotal),
-                         (5, totalIndirect),
-                         (6, totalIndirect * rates["campus"]),
-                         (7, totalIndirect * rates["ovcr"]),
-                         (8, totalIndirect * rates["coe"]),
-                         (9, totalIndirect * rates["dept"])]:
+    for colIdx, val in [(3 + co, grandTotal),
+                         (5 + co, totalIndirect),
+                         (6 + co, totalIndirect * rates["campus"]),
+                         (7 + co, totalIndirect * rates["ovcr"]),
+                         (8 + co, totalIndirect * rates["coe"]),
+                         (9 + co, totalIndirect * rates["dept"])]:
         cell = ws.cell(row=totalRow, column=colIdx, value=val)
         cell.number_format = currencyFmt
         cell.font = bold
 
     if hasQuarters:
-        for colIdx, q in enumerate(["q1", "q2", "q3", "q4"], 10):
+        for colIdx, q in enumerate(["q1", "q2", "q3", "q4"], 10 + co):
             val = sum(r[q] for r in rows)
             cell = ws.cell(row=totalRow, column=colIdx, value=val)
             cell.number_format = currencyFmt
@@ -412,12 +437,91 @@ def getDeptAbbreviation(deptName):
     return abbreviations.get(deptName, deptName[:6])
 
 
-def generateOutputFilename(deptName, quarter):
+def parseInputSpec(fileSpec):
+    """Parse an input file spec like 'FY25:COE-Q4AY25.xlsx' or just 'file.xlsx'.
+
+    Returns (fiscalYear, filePath) where fiscalYear is e.g. 'FY25' or None.
+    """
+    if ":" in fileSpec:
+        parts = fileSpec.split(":", 1)
+        if re.match(r'^FY\d{2}$', parts[0]):
+            return parts[0], Path(parts[1])
+    # Auto-detect from filename
+    path = Path(fileSpec)
+    m = re.search(r'(?:AY|FY)(\d{2})', path.name)
+    if m:
+        return f"FY{m.group(1)}", path
+    return None, path
+
+
+def processFile(filePath, targetDept, quarter, rates):
+    """Process a single input file and return results.
+
+    Args:
+        filePath: Path to the input Excel file
+        targetDept: Department name, "all", or list of (name, start, end)
+        quarter: "Q1"-"Q4" or "full-year"
+        rates: dict with indirect cost rate keys
+
+    Returns:
+        (allResults, quarterData) where allResults is a list of (abbr, investigators)
+        tuples and quarterData is a dict or None.
+    """
+    print(f"Loading {filePath}...")
+    wb = openpyxl.load_workbook(filePath, data_only=True)
+    ws = wb.active
+
+    departments = findDepartments(ws)
+    deptNames = [d[0] for d in departments]
+    print(f"Found departments: {', '.join(deptNames)}")
+
+    if isinstance(targetDept, str) and targetDept.lower() == "all":
+        targetDepts = [(n, s, e) for n, s, e in departments
+                       if n not in SKIP_DEPARTMENTS]
+    elif isinstance(targetDept, str):
+        targetDepts = [(n, s, e) for n, s, e in departments
+                       if n.upper() == targetDept.upper()]
+        if not targetDepts:
+            print(f"Error: Department '{targetDept}' not found.", file=sys.stderr)
+            print(f"Available: {', '.join(deptNames)}", file=sys.stderr)
+            sys.exit(1)
+    else:
+        targetDepts = targetDept
+
+    allResults = []
+    quarterData = {} if quarter == "full-year" else None
+
+    for deptName, startRow, endRow in targetDepts:
+        abbr = getDeptAbbreviation(deptName)
+        print(f"Processing {deptName} ({abbr})...")
+        investigators = extractInvestigators(ws, startRow, endRow, quarter)
+        allResults.append((abbr, investigators))
+
+        if quarterData is not None:
+            for q in ("Q1", "Q2", "Q3", "Q4"):
+                qInv = extractInvestigators(ws, startRow, endRow, q)
+                for name, funds in qInv.items():
+                    qKey = (abbr, name)
+                    if qKey not in quarterData:
+                        quarterData[qKey] = {}
+                    quarterData[qKey][q] = funds
+
+        total = sum(investigators.values())
+        active = sum(1 for v in investigators.values() if v != 0)
+        print(f"  {len(investigators)} investigators ({active} active), "
+              f"total expenditures: ${total:,.2f}")
+
+    wb.close()
+    return allResults, quarterData
+
+
+def generateOutputFilename(deptName, quarter, fiscalYears=None):
     """Generate a default output filename."""
     abbr = getDeptAbbreviation(deptName)
+    fyTag = "-".join(fiscalYears) + "-" if fiscalYears else ""
     if deptName == "all":
-        return f"COE-Expenditures-{quarter}.xlsx"
-    return f"{abbr}-Expenditures-{quarter}.xlsx"
+        return f"COE-Expenditures-{fyTag}{quarter}.xlsx"
+    return f"{abbr}-Expenditures-{fyTag}{quarter}.xlsx"
 
 
 def main():
@@ -425,7 +529,8 @@ def main():
     parser = argparse.ArgumentParser(
         description="Process COE grant expenditure files into department summaries."
     )
-    parser.add_argument("input_file", help="Path to the COE Excel file")
+    parser.add_argument("inputFiles", nargs="+",
+                        help="Input file(s), optionally prefixed with FY tag (e.g. FY25:file.xlsx)")
     parser.add_argument("-d", "--department", default="COMPUTER SCIENCE",
                         help='Department name or "all" (default: COMPUTER SCIENCE)')
     parser.add_argument("-q", "--quarter", default="Q1",
@@ -456,88 +561,124 @@ def main():
         "dept": args.dept_rate,
     }
 
-    inputPath = Path(args.input_file)
-    if not inputPath.exists():
-        print(f"Error: Input file not found: {inputPath}", file=sys.stderr)
-        sys.exit(1)
+    # Parse input file specs
+    inputSpecs = [parseInputSpec(f) for f in args.inputFiles]
+    multiFile = len(inputSpecs) > 1
 
-    print(f"Loading {inputPath}...")
-    wb = openpyxl.load_workbook(inputPath, data_only=True)
-    ws = wb.active
-
-    departments = findDepartments(ws)
-    deptNames = [d[0] for d in departments]
-    print(f"Found departments: {', '.join(deptNames)}")
-
-    outputPath = args.output or generateOutputFilename(args.department, args.quarter)
-
-    # Remove existing output file to start fresh
-    if Path(outputPath).exists():
-        Path(outputPath).unlink()
-
-    if args.department.lower() == "all":
-        targetDepts = [(n, s, e) for n, s, e in departments
-                        if n not in SKIP_DEPARTMENTS]
-    else:
-        targetDepts = [(n, s, e) for n, s, e in departments
-                        if n.upper() == args.department.upper()]
-        if not targetDepts:
-            print(f"Error: Department '{args.department}' not found.", file=sys.stderr)
-            print(f"Available: {', '.join(deptNames)}", file=sys.stderr)
+    # Validate all files exist
+    for fy, path in inputSpecs:
+        if not path.exists():
+            print(f"Error: Input file not found: {path}", file=sys.stderr)
             sys.exit(1)
 
-    if args.combined:
-        # Force all departments when --combined is used
-        if args.department.lower() != "all":
-            targetDepts = [(n, s, e) for n, s, e in departments
-                            if n not in SKIP_DEPARTMENTS]
+    # Multi-file mode forces combined + all departments
+    if multiFile:
+        args.combined = True
+        args.department = "all"
 
-        combinedOutput = args.output or f"COE-Combined-{args.quarter}.xlsx"
+    if multiFile:
+        # --- Multi-file path ---
+        fiscalYears = [fy for fy, _ in inputSpecs]
+        fyTag = "-".join(dict.fromkeys(fiscalYears))  # deduplicated, ordered
+        combinedOutput = args.output or f"COE-Combined-{fyTag}-{args.quarter}.xlsx"
         if Path(combinedOutput).exists():
             Path(combinedOutput).unlink()
 
-        allResults = []
-        # When processing full-year, also extract per-quarter breakdowns
+        allResults = []   # list of (fy, abbr, investigators) tuples
         quarterData = {} if args.quarter == "full-year" else None
-        for deptName, startRow, endRow in targetDepts:
-            abbr = getDeptAbbreviation(deptName)
-            print(f"Processing {deptName} ({abbr})...")
-            investigators = extractInvestigators(ws, startRow, endRow, args.quarter)
-            allResults.append((abbr, investigators))
 
-            if quarterData is not None:
-                for q in ("Q1", "Q2", "Q3", "Q4"):
-                    qInv = extractInvestigators(ws, startRow, endRow, q)
-                    for name, funds in qInv.items():
-                        qKey = (abbr, name)
-                        if qKey not in quarterData:
-                            quarterData[qKey] = {}
-                        quarterData[qKey][q] = funds
-
-            total = sum(investigators.values())
-            active = sum(1 for v in investigators.values() if v != 0)
-            print(f"  {len(investigators)} investigators ({active} active), "
-                  f"total expenditures: ${total:,.2f}")
+        for fy, filePath in inputSpecs:
+            print(f"\n=== {fy}: {filePath} ===")
+            fileResults, fileQuarterData = processFile(filePath, "all", args.quarter, rates)
+            for abbr, investigators in fileResults:
+                allResults.append((fy, abbr, investigators))
+            if quarterData is not None and fileQuarterData is not None:
+                for (abbr, name), qvals in fileQuarterData.items():
+                    quarterData[(fy, abbr, name)] = qvals
 
         writeCombinedOutput(allResults, combinedOutput, rates, quarterData)
-        print(f"Output saved to: {combinedOutput}")
+        print(f"\nOutput saved to: {combinedOutput}")
+
     else:
-        for deptName, startRow, endRow in targetDepts:
-            abbr = getDeptAbbreviation(deptName)
-            print(f"Processing {deptName} ({abbr})...")
+        # --- Single-file path (original behavior) ---
+        fy, inputPath = inputSpecs[0]
 
-            investigators = extractInvestigators(ws, startRow, endRow, args.quarter)
-            results = calculateDistributions(investigators, rates)
+        print(f"Loading {inputPath}...")
+        wb = openpyxl.load_workbook(inputPath, data_only=True)
+        ws = wb.active
 
-            sheetName = abbr if args.department.lower() == "all" else "Sheet1"
-            writeOutput(results, outputPath, sheetName, abbr)
+        departments = findDepartments(ws)
+        deptNames = [d[0] for d in departments]
+        print(f"Found departments: {', '.join(deptNames)}")
 
-            total = sum(r["funds"] for r in results)
-            active = sum(1 for r in results if r["funds"] != 0)
-            print(f"  {len(results)} investigators ({active} active), "
-                  f"total expenditures: ${total:,.2f}")
+        outputPath = args.output or generateOutputFilename(args.department, args.quarter)
 
-        print(f"Output saved to: {outputPath}")
+        # Remove existing output file to start fresh
+        if Path(outputPath).exists():
+            Path(outputPath).unlink()
+
+        if args.department.lower() == "all":
+            targetDepts = [(n, s, e) for n, s, e in departments
+                            if n not in SKIP_DEPARTMENTS]
+        else:
+            targetDepts = [(n, s, e) for n, s, e in departments
+                            if n.upper() == args.department.upper()]
+            if not targetDepts:
+                print(f"Error: Department '{args.department}' not found.", file=sys.stderr)
+                print(f"Available: {', '.join(deptNames)}", file=sys.stderr)
+                sys.exit(1)
+
+        if args.combined:
+            # Force all departments when --combined is used
+            if args.department.lower() != "all":
+                targetDepts = [(n, s, e) for n, s, e in departments
+                                if n not in SKIP_DEPARTMENTS]
+
+            combinedOutput = args.output or f"COE-Combined-{args.quarter}.xlsx"
+            if Path(combinedOutput).exists():
+                Path(combinedOutput).unlink()
+
+            allResults = []
+            quarterData = {} if args.quarter == "full-year" else None
+            for deptName, startRow, endRow in targetDepts:
+                abbr = getDeptAbbreviation(deptName)
+                print(f"Processing {deptName} ({abbr})...")
+                investigators = extractInvestigators(ws, startRow, endRow, args.quarter)
+                allResults.append((abbr, investigators))
+
+                if quarterData is not None:
+                    for q in ("Q1", "Q2", "Q3", "Q4"):
+                        qInv = extractInvestigators(ws, startRow, endRow, q)
+                        for name, funds in qInv.items():
+                            qKey = (abbr, name)
+                            if qKey not in quarterData:
+                                quarterData[qKey] = {}
+                            quarterData[qKey][q] = funds
+
+                total = sum(investigators.values())
+                active = sum(1 for v in investigators.values() if v != 0)
+                print(f"  {len(investigators)} investigators ({active} active), "
+                      f"total expenditures: ${total:,.2f}")
+
+            writeCombinedOutput(allResults, combinedOutput, rates, quarterData)
+            print(f"Output saved to: {combinedOutput}")
+        else:
+            for deptName, startRow, endRow in targetDepts:
+                abbr = getDeptAbbreviation(deptName)
+                print(f"Processing {deptName} ({abbr})...")
+
+                investigators = extractInvestigators(ws, startRow, endRow, args.quarter)
+                results = calculateDistributions(investigators, rates)
+
+                sheetName = abbr if args.department.lower() == "all" else "Sheet1"
+                writeOutput(results, outputPath, sheetName, abbr)
+
+                total = sum(r["funds"] for r in results)
+                active = sum(1 for r in results if r["funds"] != 0)
+                print(f"  {len(results)} investigators ({active} active), "
+                      f"total expenditures: ${total:,.2f}")
+
+            print(f"Output saved to: {outputPath}")
 
 
 if __name__ == "__main__":

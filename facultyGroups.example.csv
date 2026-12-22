@@ -1,0 +1,11 @@
+name,group
+# Sample faculty groups. Copy to facultyGroups.csv and list your own there.
+# One line per membership: "Last, First",Group. Names must exactly match the
+# grant data. Group names cannot contain commas. Someone in two groups gets two lines.
+# Lines starting with # and the header row are ignored.
+# All names and labs here are fictional (they match Example-Q4AY25.xlsx).
+Chen, Wei,Photonics Lab
+Gupta, Priya,Photonics Lab
+Nakamura, Yuki,Photonics Lab
+Kim, Soo-Young,Coastal Systems Lab
+Nakamura, Yuki,Coastal Systems Lab
