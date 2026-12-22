@@ -7,7 +7,12 @@ venv/
 *.pdf
 *.html
 *.xlsx
+*.xls
+*.csv
+# Fake sample files are the only data allowed in the repo
 !Example-Q4AY25.xlsx
+!facultyGroups.example.csv
+!facultyAppointments.example.csv
 ~$*.xlsx
 
 # Editor

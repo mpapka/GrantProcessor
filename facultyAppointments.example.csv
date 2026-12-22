@@ -1,0 +1,7 @@
+name,appointment
+# Sample partial appointments. Copy to facultyAppointments.csv and list real names there.
+# One line per investigator: "Last, First",percent, where percent (1 to 100) is the
+# share of a full appointment held in this unit. Only list people below 100%.
+# These names are the fictional investigators in Example-Q4AY25.xlsx.
+Nakamura, Yuki,50
+Kim, Soo-Young,25
